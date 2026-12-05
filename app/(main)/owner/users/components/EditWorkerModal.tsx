@@ -220,8 +220,14 @@ export default function EditWorkerModal({
 		: selectedRole === "cashier"
 		? "Cashier"
 		: "Team Leader";
-	const canEditRole = isOwner && canChangeRole(worker);
-	const canEditBranch = isOwner && availableBranches.length > 1;
+	// Multi-branch workers are managed from the Assign Branch modal; editing a
+	// single branch here would silently move just one of their assignments.
+	const activeBranchIds = worker.roleAssignments
+		.filter((a) => a.isActive !== false && !a.viaEvent)
+		.map((a) => a.branchId);
+	const isMultiBranch = activeBranchIds.length > 1;
+	const canEditRole = isOwner && canChangeRole(worker) && !isMultiBranch;
+	const canEditBranch = isOwner && availableBranches.length > 1 && !isMultiBranch;
 
 	return (
 		<div className='fixed inset-0 bg-black/30 backdrop-blur-sm flex items-center justify-center p-4 z-50'>
@@ -345,8 +351,17 @@ export default function EditWorkerModal({
 											/>
 										) : (
 											<div className='w-full px-3 h-10 flex items-center text-3 bg-secondary/5 border border-secondary/15 rounded-lg text-secondary/60'>
-												{currentBranchName}
+												{isMultiBranch
+													? activeBranchIds
+															.map((id) => branches.find((b) => b.id === id)?.name ?? "Unknown branch")
+															.join(", ")
+													: currentBranchName}
 											</div>
+										)}
+										{isMultiBranch && (
+											<p className='text-2.5 text-secondary/50 mt-1.5'>
+												Assigned to {activeBranchIds.length} branches. Use Assign Branch to change branches or roles.
+											</p>
 										)}
 									</div>
 

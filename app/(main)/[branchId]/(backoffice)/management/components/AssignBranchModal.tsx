@@ -5,6 +5,13 @@ import { Branch } from "@/services/branchService";
 import DropdownField from "@/components/DropdownField";
 import LoadingSpinner from "@/components/LoadingSpinner";
 
+type Role = "team_leader" | "cashier";
+
+interface AssignmentRow {
+	branchId: string;
+	role: Role;
+}
+
 interface AssignBranchModalProps {
 	isOpen: boolean;
 	worker: Worker | null;
@@ -27,41 +34,62 @@ export default function AssignBranchModal({
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
-	// Single branch assignment state
-	const [selectedBranchId, setSelectedBranchId] = useState<string>("");
-	const [selectedRole, setSelectedRole] = useState<"team_leader" | "cashier">(
-		"cashier"
-	);
+	// One entry per branch the worker should be active at
+	const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
+	const [newBranchId, setNewBranchId] = useState<string>("");
+	const [newRole, setNewRole] = useState<Role>("cashier");
+	// Bumped after each add so the uncontrolled dropdowns reset
+	const [addRowKey, setAddRowKey] = useState(0);
 
 	// Get available branches based on user permissions
 	const availableBranches = isOwner
 		? branches
 		: branches.filter((branch) => userAccessibleBranches.includes(branch.id));
+	const canManageBranch = (branchId: string) =>
+		isOwner || userAccessibleBranches.includes(branchId);
+	const branchName = (branchId: string) =>
+		branches.find((b) => b.id === branchId)?.name ?? "Unknown branch";
+
+	// Real (non-event) active assignments as they are saved right now
+	const savedAssignments = (worker?.roleAssignments ?? [])
+		.filter((a) => a.isActive && !a.viaEvent)
+		.map((a) => ({ branchId: a.branchId, role: a.role }));
+
+	const addableBranches = availableBranches.filter(
+		(branch) => !assignments.some((a) => a.branchId === branch.id)
+	);
 
 	// Initialize assignments when worker changes
 	useEffect(() => {
 		if (worker && isOpen) {
-			const activeAssignments = worker.roleAssignments.filter(
-				(assignment) => assignment.isActive
+			setAssignments(
+				worker.roleAssignments
+					.filter((a) => a.isActive && !a.viaEvent)
+					.map((a) => ({ branchId: a.branchId, role: a.role }))
 			);
-
-			if (activeAssignments.length > 0) {
-				setSelectedBranchId(activeAssignments[0].branchId);
-				setSelectedRole(activeAssignments[0].role);
-			} else {
-				setSelectedBranchId("");
-				setSelectedRole("cashier");
-			}
+			setNewBranchId("");
+			setNewRole("cashier");
+			setAddRowKey((k) => k + 1);
 			setError(null);
 		}
 	}, [worker, isOpen]);
 
-	const handleBranchChange = (branchId: string) => {
-		setSelectedBranchId(branchId);
+	const handleAddAssignment = () => {
+		if (!newBranchId) return;
+		setAssignments((prev) => [...prev, { branchId: newBranchId, role: newRole }]);
+		setNewBranchId("");
+		setNewRole("cashier");
+		setAddRowKey((k) => k + 1);
 	};
 
-	const handleRoleChange = (role: "team_leader" | "cashier") => {
-		setSelectedRole(role);
+	const handleRemoveAssignment = (branchId: string) => {
+		setAssignments((prev) => prev.filter((a) => a.branchId !== branchId));
+	};
+
+	const handleRoleChange = (branchId: string, role: Role) => {
+		setAssignments((prev) =>
+			prev.map((a) => (a.branchId === branchId ? { ...a, role } : a))
+		);
 	};
 
 	const handleSubmit = async (e: React.FormEvent) => {
@@ -69,8 +97,8 @@ export default function AssignBranchModal({
 
 		if (!worker) return;
 
-		if (!selectedBranchId && !worker.isOwner) {
-			setError("Worker must be assigned to a branch or be an owner");
+		if (assignments.length === 0 && !worker.isOwner) {
+			setError("Worker must be assigned to at least one branch");
 			return;
 		}
 
@@ -78,28 +106,26 @@ export default function AssignBranchModal({
 		setError(null);
 
 		try {
-			const currentAssignment = worker.roleAssignments.find(
-				(a) => a.isActive !== false
+			const removed = savedAssignments.filter(
+				(s) => !assignments.some((a) => a.branchId === s.branchId)
 			);
-			const currentBranchId = currentAssignment?.branchId;
-			const currentRole = currentAssignment?.role;
+			const added = assignments.filter(
+				(a) => !savedAssignments.some((s) => s.branchId === a.branchId)
+			);
+			const roleChanged = assignments.filter((a) =>
+				savedAssignments.some((s) => s.branchId === a.branchId && s.role !== a.role)
+			);
 
-			const branchChanged = currentBranchId !== selectedBranchId;
-			const roleChanged = currentRole !== selectedRole;
-
-			if (!branchChanged && roleChanged && selectedBranchId) {
-				// Only the role changed — update in place, no remove+re-add needed
-				await workerService.updateWorkerRole(worker.id, selectedBranchId, selectedRole);
-			} else if (branchChanged) {
-				// Branch changed — remove from old branch and assign to new one
-				if (currentBranchId) {
-					await workerService.removeWorkerFromBranch(worker.id, currentBranchId);
-				}
-				if (selectedBranchId) {
-					await workerService.assignWorkerToBranch(worker.id, selectedBranchId, selectedRole);
-				}
+			for (const r of removed) {
+				await workerService.removeWorkerFromBranch(worker.id, r.branchId);
 			}
-			// If neither changed, nothing to do
+			for (const a of added) {
+				// Also reactivates a previously removed assignment at that branch
+				await workerService.assignWorkerToBranch(worker.id, a.branchId, a.role);
+			}
+			for (const c of roleChanged) {
+				await workerService.updateWorkerRole(worker.id, c.branchId, c.role);
+			}
 
 			onSuccess();
 			handleClose();
@@ -267,80 +293,138 @@ export default function AssignBranchModal({
 
 						{/* Branch Assignment */}
 						<form onSubmit={handleSubmit} className='space-y-6'>
-							<div className='grid grid-cols-1 md:grid-cols-2 gap-4'>
-								<div>
-									<label className='block text-xs font-medium text-secondary/70 mb-2'>
-										Assign to Branch
-										{!worker.isOwner && (
-											<span className='text-error/50 ml-1'>*</span>
-										)}
-									</label>
-									{availableBranches.length === 0 ? (
-										<div className='text-center py-4 text-secondary/50 border border-secondary/20 rounded-lg'>
-											No branches available
-										</div>
-									) : (
-										<DropdownField
-											options={[
-												"Select a branch",
-												...availableBranches.map((branch) => branch.name),
-											]}
-											defaultValue={
-												selectedBranchId
-													? availableBranches.find(
-															(b) => b.id === selectedBranchId
-													  )?.name
-													: "Select a branch"
-											}
-											onChange={(value) => {
-												if (value === "Select a branch") {
-													handleBranchChange("");
-												} else {
-													const branch = availableBranches.find(
-														(b) => b.name === value
-													);
-													if (branch) {
-														handleBranchChange(branch.id);
-													}
-												}
-											}}
-											roundness='lg'
-											height={42}
-											valueAlignment='left'
-											shadow={false}
-											fontSize='14px'
-											padding='12px'
-											maxVisibleOptions={5}
-										/>
-									)}
-								</div>
-								<div>
-									<label className='block text-xs font-medium text-gray-700 mb-2'>
-										Role
-										{!worker.isOwner && (
-											<span className='text-error/50 ml-1'>*</span>
-										)}
-									</label>
-									<DropdownField
-										options={["Cashier", "Team Leader"]}
-										defaultValue={
-											selectedRole === "cashier" ? "Cashier" : "Team Leader"
-										}
-										onChange={(value) =>
-											handleRoleChange(
-												(value === "Team Leader" ? "team_leader" : "cashier")
-											)
-										}
-										roundness='lg'
-										height={42}
-										valueAlignment='left'
-										shadow={false}
-										fontSize='14px'
-										padding='12px'
-									/>
-								</div>
+							{/* Current assignments */}
+							<div>
+								<label className='block text-xs font-medium text-secondary/70 mb-2'>
+									Assigned Branches
+									<span className='text-error/50 ml-1'>*</span>
+								</label>
+								{assignments.length === 0 ? (
+									<div className='text-center py-4 text-xs text-secondary/50 border border-dashed border-secondary/20 rounded-lg'>
+										Not assigned to any branch yet
+									</div>
+								) : (
+									<div className='space-y-2'>
+										{assignments.map((assignment) => {
+											const editable = canManageBranch(assignment.branchId);
+											return (
+												<div
+													key={`${assignment.branchId}-${addRowKey}`}
+													className='flex items-center gap-3 border border-secondary/15 rounded-lg p-2 pl-4'>
+													<div className='flex-1 min-w-0 text-sm font-medium text-secondary truncate'>
+														{branchName(assignment.branchId)}
+													</div>
+													{editable ? (
+														<div className='w-40 shrink-0'>
+															<DropdownField
+																options={["Cashier", "Team Leader"]}
+																defaultValue={
+																	assignment.role === "cashier" ? "Cashier" : "Team Leader"
+																}
+																onChange={(value) =>
+																	handleRoleChange(
+																		assignment.branchId,
+																		value === "Team Leader" ? "team_leader" : "cashier"
+																	)
+																}
+																roundness='lg'
+																height={38}
+																valueAlignment='left'
+																shadow={false}
+																fontSize='14px'
+																padding='12px'
+															/>
+														</div>
+													) : (
+														<span className='text-xs text-secondary/50 shrink-0'>
+															{assignment.role === "cashier" ? "Cashier" : "Team Leader"}
+														</span>
+													)}
+													<button
+														type='button'
+														aria-label={`Remove from ${branchName(assignment.branchId)}`}
+														onClick={() => handleRemoveAssignment(assignment.branchId)}
+														disabled={!editable}
+														className='p-2 text-secondary/40 hover:text-error rounded-lg transition-colors disabled:opacity-30 disabled:hover:text-secondary/40'>
+														<svg
+															className='w-5 h-5'
+															fill='none'
+															stroke='currentColor'
+															viewBox='0 0 24 24'>
+															<path
+																strokeLinecap='round'
+																strokeLinejoin='round'
+																strokeWidth={2}
+																d='M6 18L18 6M6 6l12 12'
+															/>
+														</svg>
+													</button>
+												</div>
+											);
+										})}
+									</div>
+								)}
 							</div>
-							
+
+							{/* Add another branch */}
+							<div>
+								<label className='block text-xs font-medium text-secondary/70 mb-2'>
+									Add Branch
+								</label>
+								{addableBranches.length === 0 ? (
+									<div className='text-center py-4 text-xs text-secondary/50 border border-secondary/20 rounded-lg'>
+										{availableBranches.length === 0
+											? "No branches available"
+											: "Already assigned to every branch you manage"}
+									</div>
+								) : (
+									<div key={addRowKey} className='flex flex-col sm:flex-row gap-3'>
+										<div className='flex-1'>
+											<DropdownField
+												options={[
+													"Select a branch",
+													...addableBranches.map((branch) => branch.name),
+												]}
+												defaultValue='Select a branch'
+												onChange={(value) => {
+													const branch = addableBranches.find((b) => b.name === value);
+													setNewBranchId(branch?.id ?? "");
+												}}
+												roundness='lg'
+												height={42}
+												valueAlignment='left'
+												shadow={false}
+												fontSize='14px'
+												padding='12px'
+												maxVisibleOptions={5}
+											/>
+										</div>
+										<div className='sm:w-40'>
+											<DropdownField
+												options={["Cashier", "Team Leader"]}
+												defaultValue='Cashier'
+												onChange={(value) =>
+													setNewRole(value === "Team Leader" ? "team_leader" : "cashier")
+												}
+												roundness='lg'
+												height={42}
+												valueAlignment='left'
+												shadow={false}
+												fontSize='14px'
+												padding='12px'
+											/>
+										</div>
+										<button
+											type='button'
+											onClick={handleAddAssignment}
+											disabled={!newBranchId}
+											className='h-10.5 px-4 border border-accent text-accent rounded-lg text-sm font-medium hover:bg-accent/10 transition-colors disabled:opacity-40 disabled:hover:bg-transparent'>
+											Add
+										</button>
+									</div>
+								)}
+							</div>
+
 							{/* Form Actions */}
 							<div className='flex flex-col sm:flex-row gap-3 pt-6 border-t border-gray-200'>
 								<button
