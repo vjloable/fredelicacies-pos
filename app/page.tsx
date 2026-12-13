@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import PageLoader from "@/components/PageLoader";
+import { pickStartBranchId } from "@/lib/lastBranch";
 export default function RootPage() {
 	const router = useRouter();
 	const { user, loading, isAuthenticated, isUserOwner } = useAuth();
@@ -18,7 +19,7 @@ export default function RootPage() {
 				}
 
 				// Check if user has branch assignments
-				const branchId = user?.roleAssignments?.[0]?.branchId;
+				const branchId = pickStartBranchId(user.id, user.roleAssignments ?? []);
 				if (branchId) {
 					router.push(`/${branchId}/store`);
 				} else {

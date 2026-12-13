@@ -11,6 +11,7 @@ import React, {
 import { useAuth } from "@/contexts/AuthContext";
 import { branchService } from "@/services/branchService";
 import { workerService } from "@/services/workerService";
+import { setLastBranchId } from "@/lib/lastBranch";
 import type { Branch } from "@/types/domain";
 import type { Worker } from "@/services/workerService";
 import {
@@ -211,6 +212,13 @@ export function BranchProvider({
   useEffect(() => {
     loadBranches();
   }, [loadBranches]);
+
+  // Remember where a worker last was so login can bring them back there.
+  useEffect(() => {
+    if (user && currentBranch && !isUserOwner()) {
+      setLastBranchId(user.id, currentBranch.id);
+    }
+  }, [user, currentBranch, isUserOwner]);
 
   // Function to set current branch by ID
   const setCurrentBranchId = (branchId: string) => {

@@ -8,6 +8,7 @@ import LogoVerticalIcon from "@/components/icons/LogoVerticalIcon";
 import Link from "next/link";
 import VersionDisplay from "@/components/VersionDisplay";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import { pickStartBranchId } from "@/lib/lastBranch";
 
 function LoginContent() {
 	const [credentials, setCredentials] = useState({
@@ -50,13 +51,15 @@ function LoginContent() {
 				setIsLoading(false);
 				router.push("/owner/dashboard");
 			} else if (user.roleAssignments.length > 0) {
-				// Check if user has valid branch assignmentsgit
-				const branchId = user?.roleAssignments?.[0]?.branchId;
+				// Land on the last-used branch, else the first assignment
+				const branchId = pickStartBranchId(user.id, user.roleAssignments);
 				if (branchId) {
-					// Check if user is a team leader for any branch
+					// Team leader of the landing branch goes to management
 					const isManager = user.roleAssignments.some(
 						(assignment) =>
-							assignment.role === "team_leader" && assignment.isActive !== false
+							assignment.branchId === branchId &&
+							assignment.role === "team_leader" &&
+							assignment.isActive !== false
 					);
 
 					if (isManager) {
