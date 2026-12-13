@@ -20,6 +20,7 @@ import DashboardIcon from "./icons/SidebarNav/DashboardIcon";
 import AttendanceIcon from "./icons/SidebarNav/AttendanceIcon";
 import { canManageFaceAttendance } from "@/lib/roles";
 import VersionDisplay from "./VersionDisplay";
+import BranchSwitcher from "./BranchSwitcher";
 import WhatsNewModal from "./WhatsNewModal";
 import {
   getBranchTransfers,
@@ -242,26 +243,8 @@ export default function SidebarNav() {
 					<HorizontalLogo className='w-auto opacity-100 transition-all' />
 				</div>
 
-				{/* Branch Information */}
-				{currentBranch && (
-					<div className='px-4 py-3 border-b border-gray-200 bg-primary'>
-						<div className='text-left'>
-							<div className='flex items-center gap-1.5 flex-wrap'>
-									<h3 className='text-3 font-bold text-secondary'>
-										{currentBranch.name}
-									</h3>
-									{currentBranch.type && currentBranch.type !== 'branch' && (
-										<span className='px-3 py-0.5 rounded-full text-[10px] font-semibold bg-accent/15 text-accent capitalize'>
-											{currentBranch.type}
-										</span>
-									)}
-								</div>
-								<p className='text-[12px] text-secondary/70 mt-5 leading-tight'>
-									{currentBranch.address}
-								</p>
-						</div>
-					</div>
-				)}
+				{/* Branch Information — a switcher for multi-branch workers */}
+				<BranchSwitcher />
 
 				{/* Switch branch — takes the owner back to the branch picker */}
 				{isUserOwner() && currentBranch && (
